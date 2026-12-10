@@ -56,6 +56,17 @@ public class AdminJwtAuthenticationFilter extends OncePerRequestFilter {
                 if ("ADMIN".equals(normalizedRole) || "SUPER_ADMIN".equals(normalizedRole)) {
                     AdminUser admin = adminUserRepository.findByEmail(email).orElse(null);
 
+                    // ── ACCOUNT STATE GATE ─────────────────────────────────────
+                    if (admin != null && !Boolean.TRUE.equals(admin.getIsActive())) {
+                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                        response.setContentType("application/json");
+                        response.getWriter().write(
+                                "{\"error\":\"ACCOUNT_DEACTIVATED\"," +
+                                        "\"message\":\"Your account has been deactivated. Contact super admin.\"}"
+                        );
+                        return;   // stop the chain — do NOT authenticate
+                    }
+
                     if (admin != null &&
                             SecurityContextHolder.getContext().getAuthentication() == null) {
 
