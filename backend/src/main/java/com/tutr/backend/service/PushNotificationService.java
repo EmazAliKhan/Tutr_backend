@@ -45,27 +45,34 @@ public class PushNotificationService {
 //    }
 
     @Transactional
-    public void saveToken(Long userId, String token, String platform) {
-        if (userId == null || token == null || token.isBlank()) return;
+    public void saveToken(Long userId, String token, String platform, String deviceId) {
+        if (userId == null || token == null || token.isBlank() || deviceId == null) return;
 
-        // 1. Delete ALL tokens for this user first — prevents duplicates from
-        //    stale devices and race conditions.
-        tokenRepo.deleteByUserId(userId);
-
-        // 2. Save the new token.
-        tokenRepo.save(DeviceToken.builder()
-                .userId(userId)
-                .token(token)
-                .platform(platform != null ? platform : "android")
-                .build());
-
-        log.info("Device token saved for user {} (single-device policy)", userId);
+        // Upsert by deviceId — replace this phone's token, keep other devices' tokens
+        Optional<DeviceToken> existing = tokenRepo.findByDeviceId(deviceId);
+        if (existing.isPresent()) {
+            DeviceToken dt = existing.get();
+            dt.setUserId(userId);
+            dt.setToken(token);
+            dt.setPlatform(platform != null ? platform : "android");
+            tokenRepo.save(dt);
+            log.info("Device token updated: userId={}, deviceId={}", userId, deviceId);
+        } else {
+            tokenRepo.save(DeviceToken.builder()
+                    .userId(userId)
+                    .token(token)
+                    .platform(platform != null ? platform : "android")
+                    .deviceId(deviceId)
+                    .build());
+            log.info("Device token created: userId={}, deviceId={}", userId, deviceId);
+        }
     }
 
     @Transactional
-    public void removeToken(String token) {
-        if (token == null) return;
-        tokenRepo.deleteByToken(token);
+    public void removeToken(String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) return;
+        tokenRepo.deleteByDeviceId(deviceId);
+        log.info("Device token removed: deviceId={}", deviceId);
     }
 
     // ------------------------------------------------------------

@@ -23,8 +23,13 @@ public class NotificationController {
     @PostMapping("/register-token")
     public ResponseEntity<?> registerToken(@RequestBody RegisterTokenRequest req) {
         try {
-            pushService.saveToken(req.getUserId(), req.getToken(), req.getPlatform());
-            log.info(" Token registered for user {}", req.getUserId());
+            pushService.saveToken(
+                    req.getUserId(),
+                    req.getToken(),
+                    req.getPlatform(),
+                    req.getDeviceId());
+            log.info(" Token registered for user {} (deviceId={})",
+                    req.getUserId(), req.getDeviceId());
             return ResponseEntity.ok(Map.of("success", true));
         } catch (Exception e) {
             log.error("Token registration failed: {}", e.getMessage());
@@ -35,7 +40,13 @@ public class NotificationController {
     @PostMapping("/remove-token")
     public ResponseEntity<?> removeToken(@RequestBody Map<String, String> body) {
         try {
-            pushService.removeToken(body.get("token"));
+            String deviceId = body.get("deviceId");
+            if (deviceId == null || deviceId.isBlank()) {
+                return ResponseEntity.badRequest()
+                        .body(Map.of("error", "deviceId is required"));
+            }
+            pushService.removeToken(deviceId);
+            log.info(" Device token removed: deviceId={}", deviceId);
             return ResponseEntity.ok(Map.of("success", true));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));

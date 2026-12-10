@@ -13,12 +13,12 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-// ===================================== 5 TESTS ============================
 @ExtendWith(MockitoExtension.class)
 class PushNotificationServiceTest {
 
@@ -28,39 +28,79 @@ class PushNotificationServiceTest {
     @InjectMocks private PushNotificationService pushNotificationService;
 
     // ============================================================
-    // 1. saveToken — deletes existing, saves new
+    // 1. saveToken — NEW deviceId → inserts new row
     // ============================================================
     @Test
-    void saveToken_deletesExistingThenSaves() {
-        pushNotificationService.saveToken(1L, "new-token", "android");
+    void saveToken_newDeviceId_inserts() {
+        when(tokenRepo.findByDeviceId("device-A")).thenReturn(Optional.empty());
 
-        verify(tokenRepo).deleteByUserId(1L);
+        pushNotificationService.saveToken(1L, "new-token", "android", "device-A");
+
+        verify(tokenRepo).findByDeviceId("device-A");
         verify(tokenRepo).save(any(DeviceToken.class));
+        verify(tokenRepo, never()).deleteByUserId(anyLong());
     }
 
     // ============================================================
-    // 2. saveToken — blank token → no-op
+    // 2. saveToken — EXISTING deviceId → updates existing row
+    // ============================================================
+    @Test
+    void saveToken_existingDeviceId_updates() {
+        DeviceToken existing = DeviceToken.builder()
+                .id(99L)
+                .userId(1L)
+                .token("old-token")
+                .deviceId("device-A")
+                .platform("android")
+                .build();
+
+        when(tokenRepo.findByDeviceId("device-A")).thenReturn(Optional.of(existing));
+
+        pushNotificationService.saveToken(2L, "new-token", "ios", "device-A");
+
+        // Existing row is mutated and saved
+        assertThat(existing.getUserId()).isEqualTo(2L);
+        assertThat(existing.getToken()).isEqualTo("new-token");
+        assertThat(existing.getPlatform()).isEqualTo("ios");
+        verify(tokenRepo).save(existing);
+    }
+
+    // ============================================================
+    // 3. saveToken — blank token or null deviceId → no-op
     // ============================================================
     @Test
     void saveToken_blankToken_noOp() {
-        pushNotificationService.saveToken(1L, "  ", "android");
+        pushNotificationService.saveToken(1L, "  ", "android", "device-A");
+        pushNotificationService.saveToken(1L, "token", "android", null);
 
-        verify(tokenRepo, never()).deleteByUserId(anyLong());
+        verify(tokenRepo, never()).findByDeviceId(anyString());
         verify(tokenRepo, never()).save(any());
     }
 
     // ============================================================
-    // 3. removeToken — delegates to repo
+    // 4. removeToken — deletes by deviceId
     // ============================================================
     @Test
-    void removeToken_delegates() {
-        pushNotificationService.removeToken("old-token");
+    void removeToken_deletesByDeviceId() {
+        pushNotificationService.removeToken("device-A");
 
-        verify(tokenRepo).deleteByToken("old-token");
+        verify(tokenRepo).deleteByDeviceId("device-A");
+        verify(tokenRepo, never()).deleteByToken(anyString());
     }
 
     // ============================================================
-    // 4. sendToUser — no device tokens → saves history only
+    // 5. removeToken — blank deviceId → no-op
+    // ============================================================
+    @Test
+    void removeToken_blankDeviceId_noOp() {
+        pushNotificationService.removeToken("");
+        pushNotificationService.removeToken(null);
+
+        verify(tokenRepo, never()).deleteByDeviceId(any());
+    }
+
+    // ============================================================
+    // 6. sendToUser — no device tokens → saves history only
     // ============================================================
     @Test
     void sendToUser_noTokens_savesHistoryOnly() {
@@ -79,7 +119,7 @@ class PushNotificationServiceTest {
     }
 
     // ============================================================
-    // 5. sendToUser — notification save failure still tries push
+    // 7. sendToUser — notification save failure still tries push
     // ============================================================
     @Test
     void sendToUser_saveFailure_stillHandles() {

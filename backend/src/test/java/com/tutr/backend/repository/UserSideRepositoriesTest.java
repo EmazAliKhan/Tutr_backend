@@ -177,7 +177,6 @@ class UserSideRepositoriesTest {
 
         em.flush();
 
-        // ✅ Backdate the older one via native SQL (bypasses @PrePersist)
         em.getEntityManager()
                 .createNativeQuery("UPDATE notifications SET created_at = :dt WHERE id = :id")
                 .setParameter("dt", LocalDateTime.now().minusHours(1))
@@ -218,13 +217,18 @@ class UserSideRepositoriesTest {
     @Test
     void deviceToken_saveAndFind() {
         em.persist(DeviceToken.builder()
-                .userId(1L).token("fcm-token-1").platform("android").build());
+                .userId(1L).token("fcm-token-1").platform("android")
+                .deviceId("device-A")
+                .build());
         em.persist(DeviceToken.builder()
-                .userId(1L).token("fcm-token-2").platform("ios").build());
+                .userId(1L).token("fcm-token-2").platform("ios")
+                .deviceId("device-B")
+                .build());
         em.flush();
 
         assertThat(tokenRepo.findByUserId(1L)).hasSize(2);
         assertThat(tokenRepo.findByToken("fcm-token-1")).isPresent();
+        assertThat(tokenRepo.findByDeviceId("device-A")).isPresent();
     }
 
     // ============================================================
@@ -233,7 +237,9 @@ class UserSideRepositoriesTest {
     @Test
     void deviceToken_deleteByUser() {
         em.persist(DeviceToken.builder()
-                .userId(1L).token("fcm-token-1").platform("android").build());
+                .userId(1L).token("fcm-token-1").platform("android")
+                .deviceId("device-A")
+                .build());
         em.flush();
 
         tokenRepo.deleteByUserId(1L);

@@ -6,7 +6,8 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "device_tokens", indexes = {
-        @Index(name = "idx_device_tokens_user_id", columnList = "user_id")
+        @Index(name = "idx_device_tokens_user_id", columnList = "user_id"),
+        @Index(name = "idx_device_tokens_device_id", columnList = "device_id", unique = true)
 })
 @Data
 @NoArgsConstructor
@@ -23,6 +24,9 @@ public class DeviceToken {
 
     @Column(nullable = false, unique = true, columnDefinition = "TEXT")
     private String token;
+
+    @Column(name = "device_id", nullable = false, unique = true, length = 255)
+    private String deviceId;
 
     @Column(length = 10)
     private String platform;

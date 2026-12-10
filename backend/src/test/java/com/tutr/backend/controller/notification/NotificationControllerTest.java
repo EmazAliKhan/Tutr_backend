@@ -49,13 +49,14 @@ class NotificationControllerTest {
     @AfterEach
     void cleanup() { SecurityContextHolder.clearContext(); }
 
-    // 1. POST /register-token
+    // 1. POST /register-token — with deviceId
     @Test
     void registerToken_returns200() throws Exception {
         RegisterTokenRequest req = new RegisterTokenRequest();
         req.setUserId(1L);
         req.setToken("fcm-token");
         req.setPlatform("android");
+        req.setDeviceId("device-A");   // 👈 NEW
 
         mockMvc.perform(post("/api/notifications/register-token")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -63,13 +64,13 @@ class NotificationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
-        verify(pushService).saveToken(1L, "fcm-token", "android");
+        verify(pushService).saveToken(1L, "fcm-token", "android", "device-A");   // 👈 4 args
     }
 
-    // 2. POST /remove-token
+    // 2. POST /remove-token — with deviceId
     @Test
     void removeToken_returns200() throws Exception {
-        Map<String, String> body = Map.of("token", "fcm-token");
+        Map<String, String> body = Map.of("deviceId", "device-A");   // 👈 deviceId, not token
 
         mockMvc.perform(post("/api/notifications/remove-token")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -77,10 +78,24 @@ class NotificationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
-        verify(pushService).removeToken("fcm-token");
+        verify(pushService).removeToken("device-A");   // 👈 deviceId
     }
 
-    // 3. GET /user/{userId}
+    // 3. POST /remove-token — missing deviceId → 400
+    @Test
+    void removeToken_missingDeviceId_returns400() throws Exception {
+        Map<String, String> body = Map.of("token", "fcm-token");   // wrong key
+
+        mockMvc.perform(post("/api/notifications/remove-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("deviceId is required"));
+
+        verify(pushService, never()).removeToken(anyString());
+    }
+
+    // 4. GET /user/{userId}
     @Test
     void getUserNotifications_returnsList() throws Exception {
         when(notificationService.getUserNotifications(1L))
@@ -92,7 +107,7 @@ class NotificationControllerTest {
                 .andExpect(jsonPath("$[0].title").value("Welcome"));
     }
 
-    // 4. GET /user/{userId}/unread-count
+    // 5. GET /user/{userId}/unread-count
     @Test
     void getUnreadCount_returnsCount() throws Exception {
         when(notificationService.getUnreadCount(1L)).thenReturn(5L);
@@ -102,7 +117,7 @@ class NotificationControllerTest {
                 .andExpect(jsonPath("$.unreadCount").value(5));
     }
 
-    // 5. PATCH /{id}/read
+    // 6. PATCH /{id}/read
     @Test
     void markAsRead_returns200() throws Exception {
         mockMvc.perform(patch("/api/notifications/100/read")
@@ -113,7 +128,7 @@ class NotificationControllerTest {
         verify(notificationService).markAsRead(100L, 1L);
     }
 
-    // 6. PATCH /user/{userId}/read-all
+    // 7. PATCH /user/{userId}/read-all
     @Test
     void markAllAsRead_returns200() throws Exception {
         mockMvc.perform(patch("/api/notifications/user/1/read-all"))
@@ -123,7 +138,7 @@ class NotificationControllerTest {
         verify(notificationService).markAllAsRead(1L);
     }
 
-    // 7. PATCH /room/{roomId}/read-all
+    // 8. PATCH /room/{roomId}/read-all
     @Test
     void markRoomRead_returns200() throws Exception {
         mockMvc.perform(patch("/api/notifications/room/100/read-all")
@@ -134,7 +149,7 @@ class NotificationControllerTest {
         verify(notificationService).markAllForRoomAsRead(100L, 1L);
     }
 
-    // 8. DELETE /{id}
+    // 9. DELETE /{id}
     @Test
     void deleteNotification_returns200() throws Exception {
         mockMvc.perform(delete("/api/notifications/100")
