@@ -32,6 +32,7 @@ public class MessageService {
     private final TutorProfileRepository tutorProfileRepository;
     private final StudentProfileRepository studentProfileRepository;
     private final SimpMessagingTemplate messagingTemplate;
+    private final WebSocketSessionTracker wsSessionTracker;
 
     @Transactional
     public MessageResponse sendMessage(SendMessageRequest request) {
@@ -99,6 +100,25 @@ public class MessageService {
         MessageResponse response = convertToResponse(message);
         sendRealTimeNotification(response, recipient.getId());
 
+// 👇 Only mark delivered if recipient has an active WebSocket session
+        if (wsSessionTracker.isUserOnline(recipient.getId())) {
+            message.setDelivered(true);
+            message.setDeliveredAt(LocalDateTime.now());
+            messageRepository.save(message);
+
+            messagingTemplate.convertAndSendToUser(
+                    sender.getId().toString(),
+                    "/queue/delivery-receipts",
+                    java.util.Map.of("messageId", message.getId())
+            );
+
+            log.debug("✅ Message {} delivered (recipient {} online)",
+                    message.getId(), recipient.getId());
+        } else {
+            log.debug("⏸️ Message {} NOT delivered (recipient {} offline)",
+                    message.getId(), recipient.getId());
+        }
+
         return response;
     }
 
@@ -135,7 +155,48 @@ public class MessageService {
         public void markAllAsRead(Long roomId, Long userId) {
             log.debug("Marking all messages as read in room: {} for user: {}", roomId, userId);
             messageRepository.markAllAsRead(roomId, userId);
+
+            // 👇 Notify sender(s) that messages were read
+            try {
+                ChatRoom room = chatRoomRepository.findById(roomId).orElse(null);
+                if (room == null) return;
+
+                Long otherUserId = room.getStudentUserId().equals(userId)
+                        ? room.getTutorUserId()
+                        : room.getStudentUserId();
+
+                messagingTemplate.convertAndSendToUser(
+                        otherUserId.toString(),
+                        "/queue/read-receipts",
+                        java.util.Map.of("roomId", roomId, "readBy", userId)
+                );
+            } catch (Exception e) {
+                log.warn("Read receipt failed: {}", e.getMessage());
+            }
         }
+
+    @Transactional
+    public void markDelivered(Long messageId, Long senderId) {
+        Message message = messageRepository.findById(messageId).orElse(null);
+        if (message == null) return;
+
+        if (!message.isDelivered()) {
+            message.setDelivered(true);
+            message.setDeliveredAt(LocalDateTime.now());
+            messageRepository.save(message);
+        }
+
+        try {
+            messagingTemplate.convertAndSendToUser(
+                    senderId.toString(),
+                    "/queue/delivery-receipts",
+                    java.util.Map.of("messageId", messageId)
+            );
+            log.debug("✅ Delivery receipt sent to sender {} for message {}", senderId, messageId);
+        } catch (Exception e) {
+            log.warn("Failed to send delivery receipt: {}", e.getMessage());
+        }
+    }
 
     @Transactional(readOnly = true)
     public long getUnreadCount(Long userId) {
@@ -225,6 +286,7 @@ public class MessageService {
                 .messageType(message.getMessageType().toString())
                 .sentAt(message.getSentAt())
                 .isRead(message.isRead())
+                .delivered(message.isDelivered())
                 .audioUrl(message.getAudioUrl())
                 .audioDuration(message.getAudioDuration())
                 .fileUrl(message.getFileUrl())

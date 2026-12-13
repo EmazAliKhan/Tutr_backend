@@ -78,7 +78,7 @@ public class PushNotificationService {
     // ------------------------------------------------------------
     // SEND TO USER (all devices) — synchronous
     // ------------------------------------------------------------
-    public void sendToUser(Long userId,
+    public boolean  sendToUser(Long userId,
                            String title,
                            String body,
                            Map<String, String> data) {
@@ -114,7 +114,7 @@ public class PushNotificationService {
         List<DeviceToken> tokens = tokenRepo.findByUserId(userId);
         if (tokens.isEmpty()) {
             log.info("No device tokens for user {} — saved to history only", userId);
-            return;
+            return false;
         }
 
         List<String> tokenStrings = tokens.stream()
@@ -154,8 +154,10 @@ public class PushNotificationService {
                     }
                 }
             }
+            return response.getSuccessCount() > 0;
         } catch (Exception e) {
             log.error("Push send failed for user {}: {}", userId, e.getMessage());
+            return false;
         }
     }
 

@@ -71,6 +71,10 @@ public class Message {
     private LocalDateTime readAt;
 
     @Builder.Default
+    private boolean delivered = false;
+    private LocalDateTime deliveredAt;
+
+    @Builder.Default
     private boolean isDeletedForSender = false;
     @Builder.Default
     private boolean isDeletedForRecipient = false;

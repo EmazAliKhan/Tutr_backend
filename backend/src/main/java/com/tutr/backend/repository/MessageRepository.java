@@ -79,4 +79,17 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     @Transactional
     @Query("UPDATE Message m SET m.isDeletedForRecipient = true WHERE m.id = :messageId")
     void deleteForRecipient(@Param("messageId") Long messageId);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Message m SET m.delivered = true, m.deliveredAt = CURRENT_TIMESTAMP " +
+            "WHERE m.id = :messageId")
+    void markDelivered(@Param("messageId") Long messageId);
+
+
+    @Query("SELECT m FROM Message m WHERE m.recipient.id = :userId " +
+            "AND m.delivered = false " +
+            "AND m.isDeletedForRecipient = false " +
+            "ORDER BY m.sentAt ASC")
+    List<Message> findUndeliveredForRecipient(@Param("userId") Long userId);
 }

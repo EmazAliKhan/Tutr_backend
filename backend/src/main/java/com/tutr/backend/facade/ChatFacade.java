@@ -4,10 +4,7 @@ import com.tutr.backend.dto.chat.ChatRoomResponse;
 import com.tutr.backend.dto.chat.MessageResponse;
 import com.tutr.backend.dto.chat.SendMessageRequest;
 import com.tutr.backend.model.entity.ChatRoom;
-import com.tutr.backend.service.ChatRoomService;
-import com.tutr.backend.service.ConnectionService;
-import com.tutr.backend.service.MessageService;
-import com.tutr.backend.service.PushNotificationService;
+import com.tutr.backend.service.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,6 +22,7 @@ public class ChatFacade {
     private final MessageService messageService;
     private final ConnectionService connectionService;
     private final PushNotificationService pushNotificationService;
+    private final WebSocketSessionTracker wsSessionTracker;
 
     // ✅ Get or create SHARED chat room
     @Transactional
@@ -152,16 +150,43 @@ public class ChatFacade {
         String finalPreview = preview;
         long finalBadge = badge;
 
-        // 3. Fire push ASYNC — returns immediately, doesn't block WebSocket broadcast
-        pushNotificationService.sendToUserAsync(
-                recipientId,
-                finalSenderName,
-                finalPreview,
-                roomId,
-                senderId,
-                finalSenderImage,
-                finalBadge
-        );
+        // 3. Send FCM push (sync — need result to decide delivery)
+        boolean fcmDelivered = false;
+        try {
+            fcmDelivered = pushNotificationService.sendToUser(
+                    recipientId,
+                    finalSenderName,
+                    finalPreview,
+                    java.util.Map.of(
+                            "type",         "new_message",
+                            "chatRoomId",   String.valueOf(roomId),
+                            "senderId",     String.valueOf(senderId),
+                            "senderName",   finalSenderName,
+                            "senderImage",  finalSenderImage != null ? finalSenderImage : "",
+                            "notificationId", String.valueOf(response.getId()),
+                            "badge",        String.valueOf(finalBadge)
+                    )
+            );
+            log.info("FCM sent to user {}: {}", recipientId, fcmDelivered);
+        } catch (Exception e) {
+            log.warn("FCM send failed: {}", e.getMessage());
+        }
+
+        // 4. Mark delivered if FCM succeeded OR WebSocket active
+        boolean wsOnline = wsSessionTracker.isUserOnline(recipientId);
+
+        if (wsOnline) {
+            messageService.markDelivered(response.getId(), senderId);
+
+            // 👇 ADD THIS LINE! Update the response object so the API returns true
+            response.setDelivered(true);
+
+            log.info("✅ Message {} delivered — WS: {}, FCM: {}",
+                    response.getId(), wsOnline, fcmDelivered);
+        } else {
+            log.info("⏸️ Message {} NOT delivered — recipient offline, FCM failed",
+                    response.getId());
+        }
 
         return response;
     }
