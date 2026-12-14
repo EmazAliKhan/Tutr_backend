@@ -18,7 +18,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// ===================================== 8 TESTS ============================
+// ===================================== 11 TESTS ============================
 @DataJpaTest
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
@@ -52,7 +52,6 @@ class MessageRepositoryTest {
                 .lastMessageAt(LocalDateTime.now())
                 .build());
 
-        // Insert both messages normally (@PrePersist sets sentAt)
         Message hello = em.persist(Message.builder()
                 .chatRoom(chatRoom).sender(sender).recipient(recipient)
                 .content("Hello").messageType(MessageType.TEXT)
@@ -67,11 +66,8 @@ class MessageRepositoryTest {
                 .isDeletedForSender(false).isDeletedForRecipient(false)
                 .build());
 
-        // Flush so @PrePersist sets initial sentAt for both
         em.flush();
 
-        // Now overwrite sentAt AFTER persist — @PrePersist won't fire again,
-        // so this update sticks. Guarantees a 1-second gap → deterministic ordering.
         hello.setSentAt(LocalDateTime.now().minusSeconds(1));
         second.setSentAt(LocalDateTime.now());
 
@@ -110,7 +106,7 @@ class MessageRepositoryTest {
         assertThat(unread).isEqualTo(2);
     }
 
-    // 5. markAllAsRead
+    // 5. markAllAsRead — flags actually flipped (unread count AND per-row isRead)
     @Test
     void markAllAsRead_updatesFlags() {
         repository.markAllAsRead(chatRoom.getId(), recipient.getId());
@@ -119,6 +115,12 @@ class MessageRepositoryTest {
 
         long unread = repository.countUnreadMessagesForRoom(chatRoom.getId(), recipient.getId());
         assertThat(unread).isZero();
+
+        // 👇 NEW: assert the actual row flags, not just the aggregate
+        List<Message> reloaded = repository.findMessagesForUser(
+                chatRoom, recipient.getId(), PageRequest.of(0, 10));
+        assertThat(reloaded).isNotEmpty();
+        assertThat(reloaded).allMatch(Message::isRead, "all messages marked read");
     }
 
     // 6. deleteForSender
@@ -145,13 +147,11 @@ class MessageRepositoryTest {
         em.flush();
         em.clear();
 
-        // Sender: first message now hidden from them
         Message forSender = repository.findFirstByChatRoomOrderBySentAtDescForUserNative(
                 chatRoom.getId(), sender.getId());
         assertThat(forSender).isNotNull();
         assertThat(forSender.getContent()).isEqualTo("Second message");
 
-        // Recipient: still sees both messages
         List<Message> forRecipient = repository.findMessagesForUser(
                 chatRoom, recipient.getId(), PageRequest.of(0, 10));
         assertThat(forRecipient).hasSize(2);
@@ -175,5 +175,79 @@ class MessageRepositoryTest {
         assertThat(loaded.getLatitude()).isEqualTo(31.5204);
         assertThat(loaded.getLongitude()).isEqualTo(74.3587);
         assertThat(loaded.getContent()).isEqualTo(" My location");
+    }
+
+    // ============================================================
+    // NEW — read/delivered flag tests
+    // These are the regression tests for the blue-tick bug:
+    // after the recipient reads, findMessagesForUser (the reload
+    // path the sender's client uses) MUST return isRead = true.
+    // ============================================================
+
+    // 9. markAllAsRead → sender's reload sees isRead = true
+    @Test
+    void markAllAsRead_recipientReads_senderReloadSeesIsReadTrue() {
+        // Precondition: sender's reload sees isRead = false
+        List<Message> before = repository.findMessagesForUser(
+                chatRoom, sender.getId(), PageRequest.of(0, 10));
+        assertThat(before).hasSize(2);
+        assertThat(before).allMatch(m -> !m.isRead());
+
+        // Recipient opens the chat → marks all read
+        repository.markAllAsRead(chatRoom.getId(), recipient.getId());
+        em.flush();
+        em.clear();
+
+        // Sender's reload must now see isRead = true on both rows
+        List<Message> after = repository.findMessagesForUser(
+                chatRoom, sender.getId(), PageRequest.of(0, 10));
+        assertThat(after).hasSize(2);
+        assertThat(after).allMatch(Message::isRead);
+    }
+
+    // 10. markAllAsRead by the sender must NOT flip the sender's own outgoing messages
+    // (i.e. it only touches rows where recipient_id = caller)
+    @Test
+    void markAllAsRead_isScopedToRecipient_onlyIncomingAreFlipped() {
+        // Sender marks read → only affects messages sent TO the sender, not their own outgoing
+        repository.markAllAsRead(chatRoom.getId(), sender.getId());
+        em.flush();
+        em.clear();
+
+        // Sender's outgoing messages must still be unread (recipient hasn't opened yet)
+        List<Message> senderOutgoing = repository.findMessagesForUser(
+                chatRoom, sender.getId(), PageRequest.of(0, 10));
+        assertThat(senderOutgoing).allMatch(m -> !m.isRead(),
+                "sender's own outgoing messages stay unread until recipient reads");
+
+        // Recipient's unread count is still 2
+        assertThat(repository.countUnreadMessagesForRoom(
+                chatRoom.getId(), recipient.getId())).isEqualTo(2);
+    }
+
+    // 11. markDelivered flips the flag independently of isRead
+    @Test
+    void markDelivered_flipsDeliveredButNotRead() {
+        Message m = repository.findFirstByChatRoomOrderBySentAtDescForUserNative(
+                chatRoom.getId(), recipient.getId());
+        assertThat(m.isDelivered()).isFalse();
+        assertThat(m.isRead()).isFalse();
+
+        repository.markDelivered(m.getId());
+        em.flush();
+        em.clear();
+
+        Message reloaded = repository.findById(m.getId()).orElseThrow();
+        assertThat(reloaded.isDelivered()).isTrue();
+        assertThat(reloaded.isRead()).isFalse();
+
+        // Sender reload: delivered = true, isRead = false → double grey (not blue)
+        List<Message> senderView = repository.findMessagesForUser(
+                chatRoom, sender.getId(), PageRequest.of(0, 10));
+        Message target = senderView.stream()
+                .filter(x -> x.getId().equals(m.getId()))
+                .findFirst().orElseThrow();
+        assertThat(target.isDelivered()).isTrue();
+        assertThat(target.isRead()).isFalse();
     }
 }

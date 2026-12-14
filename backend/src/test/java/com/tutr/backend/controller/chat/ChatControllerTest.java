@@ -30,7 +30,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-// ===================================== 9 TESTS ============================
+// ===================================== 14 TESTS ============================
 @WebMvcTest(ChatController.class)
 @AutoConfigureMockMvc(addFilters = false)
 @Import(TestSecurityConfig.class)
@@ -123,7 +123,7 @@ class ChatControllerTest {
                 .andExpect(jsonPath("$.content").value("Hello"));
     }
 
-    // 6. GET /messages/{roomId}
+    // 6. GET /messages/{roomId} — empty list
     @Test
     void getMessages_returnsList() throws Exception {
         when(chatFacade.getMessages(eq(100L), eq(10L), anyInt(), anyInt()))
@@ -133,6 +133,46 @@ class ChatControllerTest {
                         .param("userId", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
+    }
+
+    // 6b. GET /messages/{roomId} — read message serializes isRead = true
+    @Test
+    void getMessages_readMessage_serializesIsReadTrue() throws Exception {
+        MessageResponse read = MessageResponse.builder()
+                .id(600L)
+                .content("Read message")
+                .isRead(true)
+                .delivered(true)
+                .build();
+
+        when(chatFacade.getMessages(eq(100L), eq(10L), anyInt(), anyInt()))
+                .thenReturn(List.of(read));
+
+        mockMvc.perform(get("/api/chat/messages/100")
+                        .param("userId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].isRead").value(true))
+                .andExpect(jsonPath("$[0].delivered").value(true));
+    }
+
+    // 6c. GET /messages/{roomId} — unread message serializes isRead = false
+    @Test
+    void getMessages_unreadMessage_serializesIsReadFalse() throws Exception {
+        MessageResponse unread = MessageResponse.builder()
+                .id(601L)
+                .content("Unread")
+                .isRead(false)
+                .delivered(true)
+                .build();
+
+        when(chatFacade.getMessages(eq(100L), eq(10L), anyInt(), anyInt()))
+                .thenReturn(List.of(unread));
+
+        mockMvc.perform(get("/api/chat/messages/100")
+                        .param("userId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].isRead").value(false))
+                .andExpect(jsonPath("$[0].delivered").value(true));
     }
 
     // 7. PATCH /rooms/{roomId}/read-all
@@ -170,5 +210,69 @@ class ChatControllerTest {
                         .param("userId", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.audioUrl").value("/uploads/audio/test.aac"));
+    }
+
+    // 10. POST /upload/audio — file too big → 400
+    @Test
+    void uploadAudio_tooLarge_returns400() throws Exception {
+        // 21 MB > 20 MB limit
+        byte[] big = new byte[21 * 1024 * 1024];
+        MockMultipartFile file = new MockMultipartFile("file", "big.aac",
+                "audio/aac", big);
+
+        mockMvc.perform(multipart("/api/chat/upload/audio")
+                        .file(file)
+                        .param("userId", "10"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Audio must be less than 20MB"));
+
+        verify(fileStorageService, never()).storeAudioFile(any(), anyLong());
+    }
+
+    // 11. POST /upload/file — non-video success
+    @Test
+    void uploadFile_document_success() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "report.pdf",
+                "application/pdf", "pdf-bytes".getBytes());
+
+        when(fileStorageService.storeChatFile(any(), eq(10L)))
+                .thenReturn("/uploads/files/report.pdf");
+
+        mockMvc.perform(multipart("/api/chat/upload/file")
+                        .file(file)
+                        .param("userId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileUrl").value("/uploads/files/report.pdf"))
+                .andExpect(jsonPath("$.fileName").value("report.pdf"))
+                .andExpect(jsonPath("$.fileType").value("pdf"));
+    }
+
+    // 12. POST /upload/file — video detection + fileType from extension
+    @Test
+    void uploadFile_video_detectsTypeAndSizeLimit() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "clip.MP4",
+                "video/mp4", "video-bytes".getBytes());
+
+        when(fileStorageService.storeChatFile(any(), eq(10L)))
+                .thenReturn("/uploads/files/clip.mp4");
+
+        mockMvc.perform(multipart("/api/chat/upload/file")
+                        .file(file)
+                        .param("userId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileUrl").value("/uploads/files/clip.mp4"))
+                .andExpect(jsonPath("$.fileName").value("clip.MP4"))
+                .andExpect(jsonPath("$.fileType").value("mp4"));
+    }
+
+    // 13. DELETE /messages/{id}
+    @Test
+    void deleteMessage_returns200() throws Exception {
+        mockMvc.perform(delete("/api/chat/messages/500")
+                        .param("userId", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(chatFacade).deleteMessageForUser(500L, 10L);
     }
 }

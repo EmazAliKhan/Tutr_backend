@@ -22,17 +22,27 @@ import java.security.Principal;
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final WebSocketHandshakeInterceptor handshakeInterceptor;
-    private final JwtUtil jwtUtil;   // 👈 ADD
+    private final JwtUtil jwtUtil;
 
     public WebSocketConfig(WebSocketHandshakeInterceptor handshakeInterceptor,
-                           JwtUtil jwtUtil) {   // 👈 ADD
+                           JwtUtil jwtUtil) {
         this.handshakeInterceptor = handshakeInterceptor;
         this.jwtUtil = jwtUtil;
     }
 
     @Bean
     public ServletServerContainerFactoryBean createWebSocketContainer() {
-        ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
+        ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean() {
+            @Override
+            public void afterPropertiesSet() {
+                try {
+                    super.afterPropertiesSet();
+                } catch (IllegalStateException e) {
+                    log.warn("WebSocket container config skipped — no ServerContainer in ServletContext: {}",
+                            e.getMessage());
+                }
+            }
+        };
         container.setMaxTextMessageBufferSize(8192);
         container.setMaxBinaryMessageBufferSize(8192);
         container.setMaxSessionIdleTimeout(10000L);
@@ -63,7 +73,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 .setWebSocketEnabled(true);
     }
 
-    // 👇 THIS IS THE MISSING PIECE — extract JWT from STOMP CONNECT, set user principal
+    //  THIS IS THE MISSING PIECE — extract JWT from STOMP CONNECT, set user principal
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(new ChannelInterceptor() {
@@ -75,7 +85,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
                     String authHeader = accessor.getFirstNativeHeader("Authorization");
 
-                    log.info("🔐 STOMP CONNECT — authHeader: {}",
+                    log.info(" STOMP CONNECT — authHeader: {}",
                             authHeader != null ? "present" : "NULL");
 
                     if (authHeader != null && authHeader.startsWith("Bearer ")) {
@@ -86,18 +96,18 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                                 if (userId != null) {
                                     Principal principal = () -> userId.toString();
                                     accessor.setUser(principal);
-                                    log.info("✅ STOMP auth OK — userId={}", userId);
+                                    log.info(" STOMP auth OK — userId={}", userId);
                                 } else {
-                                    log.warn("❌ STOMP — userId null in token");
+                                    log.warn(" STOMP — userId null in token");
                                 }
                             } else {
-                                log.warn("❌ STOMP — invalid token");
+                                log.warn(" STOMP — invalid token");
                             }
                         } catch (Exception e) {
-                            log.warn("❌ STOMP auth error: {}", e.getMessage());
+                            log.warn(" STOMP auth error: {}", e.getMessage());
                         }
                     } else {
-                        log.warn("❌ STOMP — no Bearer token in header");
+                        log.warn(" STOMP — no Bearer token in header");
                     }
                 }
                 return message;

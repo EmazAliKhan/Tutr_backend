@@ -14,12 +14,11 @@ public class WebSocketHandshakeInterceptor implements HandshakeInterceptor {
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
                                    WebSocketHandler wsHandler, Map<String, Object> attributes) throws Exception {
-        // ✅ Add CORS headers to response
+        //  Add CORS headers to response
         response.getHeaders().add("Access-Control-Allow-Origin", "*");
         response.getHeaders().add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, CONNECT");
         response.getHeaders().add("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization");
-        // ✅ Remove Access-Control-Allow-Credentials or set to false
-        // response.getHeaders().add("Access-Control-Allow-Credentials", "true");
+
         return true;
     }
 

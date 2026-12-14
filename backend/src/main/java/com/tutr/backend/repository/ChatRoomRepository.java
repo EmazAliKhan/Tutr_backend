@@ -12,18 +12,18 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
 
     Optional<ChatRoom> findByRoomId(String roomId);
 
-    // ✅ Find room (active OR inactive) - for reuse
+    //  Find room (active OR inactive) - for reuse
     @Query("SELECT DISTINCT cr FROM ChatRoom cr WHERE cr.studentUserId = :studentUserId AND cr.tutorUserId = :tutorUserId")
     Optional<ChatRoom> findSharedChatRoom(
             @Param("studentUserId") Long studentUserId,
             @Param("tutorUserId") Long tutorUserId
     );
 
-    // ✅ Find only active rooms (for inbox display)
+    //  Find only active rooms (for inbox display)
     @Query("SELECT DISTINCT cr FROM ChatRoom cr WHERE (cr.studentUserId = :userId OR cr.tutorUserId = :userId) AND cr.isActive = true")
     List<ChatRoom> findActiveByUserId(@Param("userId") Long userId);
 
-    // ✅ Find all rooms (active + inactive) for a user
+    //  Find all rooms (active + inactive) for a user
     @Query("SELECT DISTINCT cr FROM ChatRoom cr WHERE cr.studentUserId = :userId OR cr.tutorUserId = :userId")
     List<ChatRoom> findByUserId(@Param("userId") Long userId);
 

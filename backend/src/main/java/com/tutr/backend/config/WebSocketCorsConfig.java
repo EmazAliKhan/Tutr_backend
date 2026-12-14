@@ -10,7 +10,7 @@ public class WebSocketCorsConfig implements WebMvcConfigurer {
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
-                .allowedOriginPatterns("*")  // ✅ Use allowedOriginPatterns instead of allowedOrigins
+                .allowedOriginPatterns("*")
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS", "CONNECT", "PATCH")
                 .allowedHeaders("*")
                 .allowCredentials(true)

@@ -20,18 +20,18 @@ public class WebSocketSessionTracker {
 
     @EventListener
     public void onConnect(SessionConnectedEvent event) {
-        log.info("🔵 SessionConnectedEvent FIRED");   // 👈 add this at the very top
+        log.info(" SessionConnectedEvent FIRED");
         try {
             StompHeaderAccessor accessor = StompHeaderAccessor.wrap(event.getMessage());
             String sessionId = accessor.getSessionId();
             String user = accessor.getUser() != null ? accessor.getUser().getName() : null;
-            log.info("🔵 Connect details: sessionId={}, user={}", sessionId, user);   // 👈 add
+            log.info(" Connect details: sessionId={}, user={}", sessionId, user);
 
             if (user == null || sessionId == null) return;
 
             Long userId = Long.parseLong(user);
             activeSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(sessionId);
-            log.info("🟢 User {} connected (session={}) — total sessions: {}",
+            log.info(" User {} connected (session={}) — total sessions: {}",
                     userId, sessionId, activeSessions.get(userId).size());
         } catch (Exception e) {
             log.warn("Failed to track WS connect: {}", e.getMessage());
@@ -55,7 +55,7 @@ public class WebSocketSessionTracker {
                     activeSessions.remove(userId);
                 }
             }
-            log.info("🔴 User {} disconnected (session={})", userId, sessionId);
+            log.info(" User {} disconnected (session={})", userId, sessionId);
         } catch (Exception e) {
             log.warn("Failed to track WS disconnect: {}", e.getMessage());
         }

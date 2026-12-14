@@ -22,9 +22,7 @@ import java.time.LocalTime;
 import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -40,6 +38,7 @@ public class CourseService {
     private final FavoriteService favoriteService;
     private final BlockService blockService;
     private final com.tutr.backend.admin.service.AdminNotificationService adminNotificationService;
+    private final PushNotificationService pushNotificationService;
 
     // ============================================================
     // HELPER METHODS — TIME PARSING
@@ -183,7 +182,7 @@ public class CourseService {
                     "New Course Added",
                     tutorName + " added a new course: " + saved.getSubject(),
                     saved.getId(),
-                    "/courses"
+                    "/courses?open=" + saved.getId()
             );
         } catch (Exception e) {
             log.warn("Failed to send admin notification for new course: {}", e.getMessage());
@@ -232,6 +231,24 @@ public class CourseService {
         course.setUpdatedAt(LocalDateTime.now());
         Course saved = courseRepository.save(course);
         log.info("Course updated: id={}", courseId);
+
+        try {
+            String tutorName = saved.getTutorProfile().getFirstName() + " "
+                    + saved.getTutorProfile().getLastName();
+            adminNotificationService.notifyAllAdmins(
+                    AdminNotificationType.COURSE_UPDATED,
+                    "Course Updated",
+                    tutorName + " updated the course: " + saved.getSubject(),
+                    saved.getId(),
+                    "/courses?open=" + saved.getId()
+            );
+        } catch (Exception e) {
+            log.warn("Failed to send admin notification for course update: {}", e.getMessage());
+        }
+
+
+        notifyConnectedStudentsOfCourseUpdate(saved);
+
         return saved;
     }
 
@@ -737,5 +754,63 @@ public class CourseService {
                             .build();
                 })
                 .collect(Collectors.toList());
+    }
+
+    // ============================================================
+// NOTIFY CONNECTED STUDENTS ABOUT COURSE UPDATE
+// ============================================================
+
+    private void notifyConnectedStudentsOfCourseUpdate(Course course) {
+        try {
+            List<TutorStudentConnection> confirmedConnections =
+                    connectionRepository.findByCourseIdAndStatus(
+                            course.getId(), ConnectionStatus.CONFIRMED);
+
+            if (confirmedConnections.isEmpty()) {
+                log.debug("No confirmed students for course {} — skipping update notification",
+                        course.getId());
+                return;
+            }
+
+            TutorProfile tutor = course.getTutorProfile();
+            String tutorName = tutor.getFirstName() + " " + tutor.getLastName();
+            String tutorImage = tutor.getProfilePictureUrl();
+
+            String subject = course.getSubject() != null ? course.getSubject() : "your course";
+            String title = "Course updated — " + subject;
+            String body = tutorName + " updated the details for " + subject + " course.";
+
+            int sentCount = 0;
+
+            for (TutorStudentConnection conn : confirmedConnections) {
+                try {
+                    Long studentUserId = conn.getStudent().getUser().getId();
+                    Long studentProfileId = conn.getStudent().getId();
+
+                    if (studentUserId == null) continue;
+
+                    Map<String, String> data = new HashMap<>();
+                    data.put("type", "course_updated");
+                    data.put("courseId", String.valueOf(course.getId()));
+                    data.put("referenceId", String.valueOf(course.getId()));
+                    data.put("senderId", String.valueOf(tutor.getId()));       // tutor profile id
+                    data.put("senderName", tutorName);
+                    data.put("senderImage", tutorImage != null ? tutorImage : "");
+                    data.put("badge", "0");
+
+                    // PushNotificationService saves notification history automatically
+                    pushNotificationService.sendToUser(studentUserId, title, body, data);
+                    sentCount++;
+                } catch (Exception e) {
+                    log.warn("Failed to notify student {} about course {}: {}",
+                            conn.getStudent().getId(), course.getId(), e.getMessage());
+                }
+            }
+
+            log.info("Sent course-update notifications for course {} to {} student(s)",
+                    course.getId(), sentCount);
+        } catch (Exception e) {
+            log.warn("Course update notification failed: {}", e.getMessage());
+        }
     }
 }

@@ -100,7 +100,7 @@ public class MessageService {
         MessageResponse response = convertToResponse(message);
         sendRealTimeNotification(response, recipient.getId());
 
-// 👇 Only mark delivered if recipient has an active WebSocket session
+//  Only mark delivered if recipient has an active WebSocket session
         if (wsSessionTracker.isUserOnline(recipient.getId())) {
             message.setDelivered(true);
             message.setDeliveredAt(LocalDateTime.now());
@@ -112,10 +112,10 @@ public class MessageService {
                     java.util.Map.of("messageId", message.getId())
             );
 
-            log.debug("✅ Message {} delivered (recipient {} online)",
+            log.debug(" Message {} delivered (recipient {} online)",
                     message.getId(), recipient.getId());
         } else {
-            log.debug("⏸️ Message {} NOT delivered (recipient {} offline)",
+            log.debug(" Message {} NOT delivered (recipient {} offline)",
                     message.getId(), recipient.getId());
         }
 
@@ -156,7 +156,7 @@ public class MessageService {
             log.debug("Marking all messages as read in room: {} for user: {}", roomId, userId);
             messageRepository.markAllAsRead(roomId, userId);
 
-            // 👇 Notify sender(s) that messages were read
+            //  Notify sender(s) that messages were read
             try {
                 ChatRoom room = chatRoomRepository.findById(roomId).orElse(null);
                 if (room == null) return;
@@ -192,7 +192,7 @@ public class MessageService {
                     "/queue/delivery-receipts",
                     java.util.Map.of("messageId", messageId)
             );
-            log.debug("✅ Delivery receipt sent to sender {} for message {}", senderId, messageId);
+            log.debug(" Delivery receipt sent to sender {} for message {}", senderId, messageId);
         } catch (Exception e) {
             log.warn("Failed to send delivery receipt: {}", e.getMessage());
         }

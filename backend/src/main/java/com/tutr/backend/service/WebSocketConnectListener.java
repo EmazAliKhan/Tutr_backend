@@ -31,16 +31,16 @@ public class WebSocketConnectListener {
             if (user == null) return;
 
             Long userId = Long.parseLong(user);
-            log.info("📨 Catching up undelivered messages for user {}", userId);
+            log.info(" Catching up undelivered messages for user {}", userId);
 
             // Find all undelivered messages where this user is the recipient
             List<Message> pending = messageRepository.findUndeliveredForRecipient(userId);
             if (pending.isEmpty()) {
-                log.info("✅ No pending messages for user {}", userId);
+                log.info(" No pending messages for user {}", userId);
                 return;
             }
 
-            log.info("📬 Found {} undelivered messages for user {}", pending.size(), userId);
+            log.info(" Found {} undelivered messages for user {}", pending.size(), userId);
 
             // Push each + mark delivered + notify sender
             for (Message msg : pending) {
@@ -61,7 +61,7 @@ public class WebSocketConnectListener {
                 }
             }
 
-            log.info("✅ Delivered {} pending messages to user {}", pending.size(), userId);
+            log.info(" Delivered {} pending messages to user {}", pending.size(), userId);
         } catch (Exception e) {
             log.warn("Failed to catch up messages: {}", e.getMessage());
         }

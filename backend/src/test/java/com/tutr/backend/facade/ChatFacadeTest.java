@@ -8,6 +8,7 @@ import com.tutr.backend.service.ChatRoomService;
 import com.tutr.backend.service.ConnectionService;
 import com.tutr.backend.service.MessageService;
 import com.tutr.backend.service.PushNotificationService;
+import com.tutr.backend.service.WebSocketSessionTracker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,7 +16,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.Collections;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-// ===================================== 8 TESTS ============================
+// ===================================== 11 TESTS ============================
 @ExtendWith(MockitoExtension.class)
 class ChatFacadeTest {
 
@@ -31,6 +31,7 @@ class ChatFacadeTest {
     @Mock private MessageService messageService;
     @Mock private ConnectionService connectionService;
     @Mock private PushNotificationService pushNotificationService;
+    @Mock private WebSocketSessionTracker wsSessionTracker;
 
     @InjectMocks private ChatFacade chatFacade;
 
@@ -114,10 +115,10 @@ class ChatFacadeTest {
     }
 
     // ============================================================
-    // 5. sendMessage — success fires async push
+    // 5. sendMessage — success fires push (recipient offline → not delivered)
     // ============================================================
     @Test
-    void sendMessage_success_firesAsyncPush() {
+    void sendMessage_success_firesPush() {
         SendMessageRequest req = new SendMessageRequest();
         req.setChatRoomId(100L);
         req.setSenderId(10L);
@@ -136,13 +137,20 @@ class ChatFacadeTest {
         when(messageService.sendMessage(req)).thenReturn(msgResp);
         when(chatRoomService.convertToResponse(chatRoom, 10L)).thenReturn(roomInfo);
         when(messageService.getUnreadCount(20L)).thenReturn(1L);
+        when(pushNotificationService.sendToUser(anyLong(), anyString(), anyString(), anyMap()))
+                .thenReturn(true);
+        when(wsSessionTracker.isUserOnline(20L)).thenReturn(false); // recipient offline
 
         MessageResponse result = chatFacade.sendMessage(req);
 
         assertThat(result.getId()).isEqualTo(500L);
-        verify(pushNotificationService).sendToUserAsync(
-                eq(20L), eq("Ali Student"), eq("Hello"),
-                eq(100L), eq(10L), eq("/s.jpg"), eq(1L));
+
+        //  push was called with recipient + preview
+        verify(pushNotificationService).sendToUser(
+                eq(20L), eq("Ali Student"), eq("Hello"), anyMap());
+
+        //  NOT marked delivered (recipient offline)
+        verify(messageService, never()).markDelivered(anyLong(), anyLong());
     }
 
     // ============================================================
@@ -195,6 +203,7 @@ class ChatFacadeTest {
 
         verify(messageService, never()).getMessages(anyLong(), anyLong(), anyInt(), anyInt());
     }
+
     // ============================================================
     // 9. sendMessage — location message fires push with location preview
     // ============================================================
@@ -220,16 +229,79 @@ class ChatFacadeTest {
         when(messageService.sendMessage(req)).thenReturn(msgResp);
         when(chatRoomService.convertToResponse(chatRoom, 10L)).thenReturn(roomInfo);
         when(messageService.getUnreadCount(20L)).thenReturn(1L);
+        when(pushNotificationService.sendToUser(anyLong(), anyString(), anyString(), anyMap()))
+                .thenReturn(true);
+        when(wsSessionTracker.isUserOnline(20L)).thenReturn(false);
 
         MessageResponse result = chatFacade.sendMessage(req);
 
         assertThat(result.getId()).isEqualTo(501L);
 
-        // ✅ Assert the preview is the location-specific string, not the raw content
-        verify(pushNotificationService).sendToUserAsync(
+
+        verify(pushNotificationService).sendToUser(
                 eq(20L),
                 eq("Ali Student"),
-                eq("📍 Shared a location"),   // ← the new preview
-                eq(100L), eq(10L), eq("/s.jpg"), eq(1L));
+                eq("📍 Shared a location"),   // ← the location preview
+                anyMap());
+    }
+
+    // ============================================================
+    // 10. sendMessage — recipient ONLINE → markDelivered called + response flag set
+    // ============================================================
+    @Test
+    void sendMessage_recipientOnline_marksDelivered() {
+        SendMessageRequest req = new SendMessageRequest();
+        req.setChatRoomId(100L);
+        req.setSenderId(10L);
+        req.setContent("Hi");
+
+        MessageResponse msgResp = MessageResponse.builder().id(502L).build();
+        ChatRoomResponse roomInfo = ChatRoomResponse.builder()
+                .studentName("Ali Student")
+                .studentImage("/s.jpg")
+                .tutorName("Ahmed Tutor")
+                .tutorImage("/t.jpg")
+                .build();
+
+        when(chatRoomService.getChatRoomById(100L)).thenReturn(chatRoom);
+        when(connectionService.hasConfirmedConnection(10L, 20L)).thenReturn(true);
+        when(messageService.sendMessage(req)).thenReturn(msgResp);
+        when(chatRoomService.convertToResponse(chatRoom, 10L)).thenReturn(roomInfo);
+        when(messageService.getUnreadCount(20L)).thenReturn(1L);
+        when(pushNotificationService.sendToUser(anyLong(), anyString(), anyString(), anyMap()))
+                .thenReturn(true);
+        when(wsSessionTracker.isUserOnline(20L)).thenReturn(true);  // recipient ONLINE
+
+        MessageResponse result = chatFacade.sendMessage(req);
+
+        verify(messageService).markDelivered(502L, 10L);
+        assertThat(result.isDelivered()).isTrue();
+    }
+
+    // ============================================================
+    // 11. markAllAsRead — validates user + delegates to messageService
+    //     (regression path for the blue-tick bug)
+    // ============================================================
+    @Test
+    void markAllAsRead_validUser_delegatesToMessageService() {
+        when(chatRoomService.getChatRoomById(100L)).thenReturn(chatRoom);
+
+        chatFacade.markAllAsRead(100L, 20L); // tutor marks read
+
+        verify(messageService).markAllAsRead(100L, 20L);
+    }
+
+    // ============================================================
+    // 12. markAllAsRead — user not part of room → throws, never delegates
+    // ============================================================
+    @Test
+    void markAllAsRead_userNotInRoom_throws() {
+        when(chatRoomService.getChatRoomById(100L)).thenReturn(chatRoom);
+
+        assertThatThrownBy(() -> chatFacade.markAllAsRead(100L, 999L))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("not part");
+
+        verify(messageService, never()).markAllAsRead(anyLong(), anyLong());
     }
 }

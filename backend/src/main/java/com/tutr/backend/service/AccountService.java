@@ -1,5 +1,7 @@
 package com.tutr.backend.service;
 
+import com.tutr.backend.admin.model.enums.AdminNotificationType;
+import com.tutr.backend.admin.service.AdminNotificationService;
 import com.tutr.backend.model.entity.StudentProfile;
 import com.tutr.backend.model.entity.TutorProfile;
 import com.tutr.backend.model.entity.TutorStudentConnection;
@@ -21,6 +23,7 @@ public class AccountService {
     private final TutorProfileRepository tutorProfileRepository;
     private final StudentProfileRepository studentProfileRepository;
     private final TutorStudentConnectionRepository connectionRepository;
+    private final AdminNotificationService adminNotificationService;
 
     // ============ TUTOR METHODS ============
 
@@ -50,8 +53,19 @@ public class AccountService {
         user.setAccountStatus(AccountStatus.INACTIVE);
         userRepository.save(user);
 
-        // ✅ Courses are NOT touched. isAvailable is a per-course decision.
-        // Students still won't see them because CourseService filters by tutor status.
+        try {
+            String tutorName = tutor.getFirstName() + " " + tutor.getLastName();
+            adminNotificationService.notifyAllAdmins(
+                    AdminNotificationType.TUTOR_DEACTIVATED,
+                    "Tutor Deactivated Account",
+                    tutorName + " deactivated their account",
+                    tutorId,
+                    "/tutors?open=" + tutorId
+            );
+        } catch (Exception e) {
+            System.out.println("Failed to notify admins of tutor deactivation: " + e.getMessage());
+        }
+
     }
 
     @Transactional
@@ -68,7 +82,18 @@ public class AccountService {
         user.setAccountStatus(AccountStatus.ACTIVE);
         userRepository.save(user);
 
-        // ✅ Nothing to restore — course availability was never changed.
+        try {
+            String tutorName = tutor.getFirstName() + " " + tutor.getLastName();
+            adminNotificationService.notifyAllAdmins(
+                    AdminNotificationType.TUTOR_REACTIVATED,
+                    "Tutor Reactivated Account",
+                    tutorName + " reactivated their account",
+                    tutorId,
+                    "/tutors?open=" + tutorId
+            );
+        } catch (Exception e) {
+            System.out.println("Failed to notify admins of tutor reactivation: " + e.getMessage());
+        }
     }
 
     // ============ STUDENT METHODS ============

@@ -24,7 +24,7 @@ public class ChatFacade {
     private final PushNotificationService pushNotificationService;
     private final WebSocketSessionTracker wsSessionTracker;
 
-    // ✅ Get or create SHARED chat room
+    //  Get or create SHARED chat room
     @Transactional
     public ChatRoomResponse getOrCreateSharedChatRoom(Long studentUserId, Long tutorUserId, Long userId) {
         log.info("Getting/Creating shared chat room for student: {}, tutor: {}, user: {}", studentUserId, tutorUserId, userId);
@@ -70,7 +70,7 @@ public class ChatFacade {
                 .collect(Collectors.toList());
     }
 
-    // ✅ Send message — push fires OUTSIDE transaction via @Async
+    //  Send message — push fires OUTSIDE transaction via @Async
     @Transactional
     public MessageResponse sendMessage(SendMessageRequest request) {
         log.info("Sending message via facade");
@@ -178,13 +178,12 @@ public class ChatFacade {
         if (wsOnline) {
             messageService.markDelivered(response.getId(), senderId);
 
-            // 👇 ADD THIS LINE! Update the response object so the API returns true
             response.setDelivered(true);
 
-            log.info("✅ Message {} delivered — WS: {}, FCM: {}",
+            log.info(" Message {} delivered — WS: {}, FCM: {}",
                     response.getId(), wsOnline, fcmDelivered);
         } else {
-            log.info("⏸️ Message {} NOT delivered — recipient offline, FCM failed",
+            log.info(" Message {} NOT delivered — recipient offline, FCM failed",
                     response.getId());
         }
 
