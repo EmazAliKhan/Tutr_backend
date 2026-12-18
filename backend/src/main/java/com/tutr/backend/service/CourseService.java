@@ -328,8 +328,7 @@ public class CourseService {
                 List.of(
                         ConnectionStatus.PENDING,
                         ConnectionStatus.NEGOTIATING,
-                        ConnectionStatus.CONFIRMED,
-                        ConnectionStatus.EXPIRED
+                        ConnectionStatus.CONFIRMED
                 )
         );
 
@@ -345,7 +344,8 @@ public class CourseService {
                 List.of(
                         ConnectionStatus.DISCONNECTED,
                         ConnectionStatus.REJECTED,
-                        ConnectionStatus.CANCELLED
+                        ConnectionStatus.CANCELLED,
+                        ConnectionStatus.EXPIRED
                 )
         );
 
