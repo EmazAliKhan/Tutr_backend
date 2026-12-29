@@ -1,5 +1,7 @@
 package com.tutr.backend.service;
 
+import com.tutr.backend.admin.model.enums.AdminNotificationType;
+import com.tutr.backend.admin.service.AdminNotificationService;
 import com.tutr.backend.dto.report.StudentReportCreateRequest;
 import com.tutr.backend.dto.report.StudentReportResponse;
 import com.tutr.backend.model.entity.*;
@@ -26,6 +28,7 @@ public class StudentReportService {
     private final StudentProfileRepository studentRepository;
     private final TutorStudentConnectionRepository connectionRepository;
     private final PushNotificationService pushNotificationService;
+    private final AdminNotificationService adminNotificationService;
 
     private static final List<ConnectionStatus> REPORTABLE_STATUSES =
             Arrays.asList(ConnectionStatus.CONFIRMED, ConnectionStatus.DISCONNECTED);
@@ -66,7 +69,6 @@ public class StudentReportService {
                     "You already reported this student recently. Please wait for our review.");
         }
 
-        // 3. Attach connection
         // 3. Pick the connection to attach to the report
         TutorStudentConnection selectedConnection = null;
 
@@ -80,7 +82,6 @@ public class StudentReportService {
                 throw new RuntimeException("Selected connection is not valid for reporting");
             }
         } else {
-            // Most recent CONFIRMED, else most recent DISCONNECTED
             selectedConnection = validConnections.stream()
                     .filter(c -> c.getStatus() == ConnectionStatus.CONFIRMED)
                     .findFirst()
@@ -126,6 +127,22 @@ public class StudentReportService {
             );
         } catch (Exception e) {
             log.warn("Failed to notify tutor of student report submission: {}", e.getMessage());
+        }
+
+        // 6. Notify all admins about the new report
+        try {
+            String tutorName = tutor.getFirstName() + " " + tutor.getLastName();
+            String studentName = student.getFirstName() + " " + student.getLastName();
+
+            adminNotificationService.notifyAllAdmins(
+                    AdminNotificationType.NEW_REPORT,
+                    "New Report Filed",
+                    tutorName + " reported " + studentName + " — " + req.getReason(),
+                    saved.getId(),
+                    "/reports?tab=student"
+            );
+        } catch (Exception e) {
+            log.warn("Failed to send admin notification for student report: {}", e.getMessage());
         }
 
         log.info("Student report submitted: id={}, tutor={}, student={}, reason={}",

@@ -154,7 +154,7 @@ public class ReportService {
                     "New Report Filed",
                     studentName + " reported " + tutorName + " — " + req.getReason(),
                     saved.getId(),
-                    "/reports"
+                    "/reports?tab=tutor"
             );
         } catch (Exception e) {
             log.warn("Failed to send admin notification for report: {}", e.getMessage());

@@ -1,5 +1,7 @@
 package com.tutr.backend.service;
 
+import com.tutr.backend.admin.model.enums.AdminNotificationType;
+import com.tutr.backend.admin.service.AdminNotificationService;
 import com.tutr.backend.dto.report.StudentReportCreateRequest;
 import com.tutr.backend.dto.report.StudentReportResponse;
 import com.tutr.backend.model.entity.*;
@@ -24,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-// ===================================== 6 TESTS ============================
+// ===================================== 7 TESTS ============================
 @ExtendWith(MockitoExtension.class)
 class StudentReportServiceTest {
 
@@ -33,6 +35,7 @@ class StudentReportServiceTest {
     @Mock private StudentProfileRepository studentRepository;
     @Mock private TutorStudentConnectionRepository connectionRepository;
     @Mock private PushNotificationService pushNotificationService;
+    @Mock private AdminNotificationService adminNotificationService;
 
     @InjectMocks private StudentReportService studentReportService;
 
@@ -68,7 +71,7 @@ class StudentReportServiceTest {
     }
 
     // ============================================================
-    // 1. createReport — success
+    // 1. createReport — success + admin notification sent
     // ============================================================
     @Test
     void createReport_success() {
@@ -96,6 +99,15 @@ class StudentReportServiceTest {
         assertThat(result.getId()).isEqualTo(500L);
         assertThat(result.getReason()).isEqualTo(StudentReportReason.NON_PAYMENT);
         verify(reportRepository).save(any(StudentReport.class));
+
+        // Admin notification — NEW for the tutor → student flow
+        verify(adminNotificationService).notifyAllAdmins(
+                eq(AdminNotificationType.NEW_REPORT),
+                eq("New Report Filed"),
+                eq("Ahmed Tutor reported Ali Student — NON_PAYMENT"),
+                eq(500L),
+                eq("/student-reports")
+        );
     }
 
     // ============================================================
@@ -113,6 +125,10 @@ class StudentReportServiceTest {
         assertThatThrownBy(() -> studentReportService.createReport(2L, req))
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("only report a student");
+
+        // No admin notification should be sent on error
+        verify(adminNotificationService, never())
+                .notifyAllAdmins(any(), any(), any(), any(), any());
     }
 
     // ============================================================
@@ -177,6 +193,10 @@ class StudentReportServiceTest {
         StudentReportResponse result = studentReportService.createReport(2L, req);
 
         assertThat(result.getId()).isEqualTo(500L);
+
+        // Admin notification should still be sent — push failure is in try/catch
+        verify(adminNotificationService).notifyAllAdmins(
+                any(), any(), any(), any(), any());
     }
 
     // ============================================================
@@ -199,5 +219,39 @@ class StudentReportServiceTest {
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getAdminNotes()).isNull();
+    }
+
+    // ============================================================
+    // 7. createReport — admin notification failure doesn't block
+    // ============================================================
+    @Test
+    void createReport_adminNotificationFailure_doesNotBlock() {
+        StudentReportCreateRequest req = buildRequest();
+
+        StudentReport saved = StudentReport.builder()
+                .id(500L).student(student).tutor(tutor).connection(connection)
+                .reason(StudentReportReason.NON_PAYMENT).description("x")
+                .evidenceUrls(new ArrayList<>())
+                .status(ReportStatus.PENDING)
+                .reportedAt(LocalDateTime.now())
+                .build();
+
+        when(tutorRepository.findById(2L)).thenReturn(Optional.of(tutor));
+        when(studentRepository.findById(1L)).thenReturn(Optional.of(student));
+        when(connectionRepository.findByStudentIdAndTutorIdAndStatusIn(eq(1L), eq(2L), anyList()))
+                .thenReturn(List.of(connection));
+        when(reportRepository.existsByTutorIdAndStudentIdAndReportedAtAfter(anyLong(), anyLong(), any()))
+                .thenReturn(false);
+        when(reportRepository.save(any(StudentReport.class))).thenReturn(saved);
+
+        doThrow(new RuntimeException("Admin notification service down"))
+                .when(adminNotificationService)
+                .notifyAllAdmins(any(), any(), any(), any(), any());
+
+        // Should not throw — the try/catch around admin notification swallows it
+        StudentReportResponse result = studentReportService.createReport(2L, req);
+
+        assertThat(result.getId()).isEqualTo(500L);
+        verify(reportRepository).save(any(StudentReport.class));
     }
 }

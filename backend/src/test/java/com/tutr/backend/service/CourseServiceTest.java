@@ -3,6 +3,7 @@ package com.tutr.backend.service;
 import com.tutr.backend.admin.service.AdminNotificationService;
 import com.tutr.backend.dto.course.CourseRequest;
 import com.tutr.backend.dto.course.CourseResponse;
+import com.tutr.backend.dto.student.StudentCourseCard;
 import com.tutr.backend.model.entity.Course;
 import com.tutr.backend.model.entity.TutorProfile;
 import com.tutr.backend.model.entity.User;
@@ -27,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-// ===================================== 10 TESTS ===========================
+// ===================================== 13 TESTS ===========================
 @ExtendWith(MockitoExtension.class)
 class CourseServiceTest {
 
@@ -100,6 +101,7 @@ class CourseServiceTest {
         Course result = courseService.createCourse(buildRequest());
 
         assertThat(result.getSubject()).isEqualTo("Math");
+        assertThat(result.getIsAvailable()).isTrue();   // <-- TC-08
         verify(courseRepository).save(any(Course.class));
         verify(adminNotificationService).notifyAllAdmins(any(), anyString(), anyString(), anyLong(), anyString());
     }
@@ -232,5 +234,74 @@ class CourseServiceTest {
         verify(favoriteRepository).deleteByCourseId(50L);
         verify(ratingRepository).deleteByCourseId(50L);
         verify(courseRepository).delete(course);
+    }
+
+    // ============================================================
+    // 11.  searchAvailableCoursesForStudent — excludes INACTIVE tutors (TC-10)
+    // ============================================================
+    @Test
+    void searchAvailableCoursesForStudent_excludesInactiveTutors() {
+        User inactiveUser = User.builder()
+                .id(30L).email("inactive@tutr.com")
+                .accountStatus(AccountStatus.INACTIVE)
+                .build();
+
+        TutorProfile inactiveTutor = TutorProfile.builder()
+                .id(3L).firstName("Sara").lastName("Inactive")
+                .user(inactiveUser)
+                .build();
+
+        Course inactiveTutorCourse = Course.builder()
+                .id(99L).subject("Math").location("Lahore")
+                .isAvailable(true)
+                .tutorProfile(inactiveTutor)
+                .build();
+
+        when(courseRepository.searchAvailableCourses(any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(course, inactiveTutorCourse));
+        when(favoriteService.getFavoriteCourseIds(1L)).thenReturn(List.of());
+        when(blockService.getBlockedTutorIds(1L)).thenReturn(List.of());
+        when(ratingRepository.getAverageRatingForCourse(50L)).thenReturn(4.5);
+
+        List<StudentCourseCard> result = courseService
+                .searchAvailableCoursesForStudent(null, null, null, null, null, 1L);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getCourseId()).isEqualTo(50L);
+    }
+
+    // ============================================================
+    // 12. searchAvailableCoursesForStudent — excludes blocked tutors (TC-11)
+    // ============================================================
+    @Test
+    void searchAvailableCoursesForStudent_excludesBlockedTutors() {
+        when(courseRepository.searchAvailableCourses(any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(course));
+        when(favoriteService.getFavoriteCourseIds(1L)).thenReturn(List.of());
+        when(blockService.getBlockedTutorIds(1L)).thenReturn(List.of(2L));   // tutor 2 is blocked
+
+        List<StudentCourseCard> result = courseService
+                .searchAvailableCoursesForStudent(null, null, null, null, null, 1L);
+
+        assertThat(result).isEmpty();
+    }
+
+    // ============================================================
+    // 13.  searchAvailableCoursesForStudent — no studentId → no favorite/block calls (TC-10)
+    // ============================================================
+    @Test
+    void searchAvailableCoursesForStudent_nullStudentId_skipsFavoritesAndBlocks() {
+        when(courseRepository.searchAvailableCourses(any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(course));
+        when(ratingRepository.getAverageRatingForCourse(50L)).thenReturn(4.5);
+
+        List<StudentCourseCard> result = courseService
+                .searchAvailableCoursesForStudent(null, null, null, null, null, null);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getCourseId()).isEqualTo(50L);
+        // No calls to favorite/block services when studentId is null
+        verify(favoriteService, never()).getFavoriteCourseIds(any());
+        verify(blockService, never()).getBlockedTutorIds(any());
     }
 }

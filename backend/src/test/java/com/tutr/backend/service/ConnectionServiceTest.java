@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-// ===================================== 10 TESTS ===========================
+// ===================================== 13 TESTS ===========================
 @ExtendWith(MockitoExtension.class)
 class ConnectionServiceTest {
 
@@ -261,5 +261,62 @@ class ConnectionServiceTest {
 
         assertThat(result.getStatus()).isEqualTo(ConnectionStatus.DISCONNECTED);
         assertThat(result.getIsActive()).isFalse();
+    }
+
+    // ============================================================
+    // 11. tutorRespond: counterOffer NOT less than previous → throws (TC-14)
+    // ============================================================
+    @Test
+    void tutorRespond_counterOfferNotLessThanPrevious_throws() {
+        pendingConnection.setTutorCounterOffer(4500.0);
+        pendingConnection.setStudentCounterOffer(4000.0);
+        pendingConnection.setStatus(ConnectionStatus.NEGOTIATING);
+
+        when(connectionRepository.findById(200L)).thenReturn(Optional.of(pendingConnection));
+
+        assertThatThrownBy(() -> connectionService.tutorRespond(200L, false, 4600.0))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("less than your previous offer");
+    }
+
+    // ============================================================
+    // 12. studentRespondToCounter: newOffer NOT greater than previous → throws (TC-15)
+    // ============================================================
+    @Test
+    void studentRespondToCounter_newOfferNotGreaterThanPrevious_throws() {
+        pendingConnection.setStudentCounterOffer(4000.0);
+        pendingConnection.setTutorCounterOffer(4500.0);
+        pendingConnection.setStatus(ConnectionStatus.NEGOTIATING);
+
+        when(connectionRepository.findById(200L)).thenReturn(Optional.of(pendingConnection));
+
+        assertThatThrownBy(() ->
+                connectionService.studentRespondToCounter(200L, false, 3900.0))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("greater than your previous offer");
+    }
+
+    // ============================================================
+    // 13.deleteExpiredBids: scheduler marks expired + notifies both (TC-17)
+    // ============================================================
+    @Test
+    void deleteExpiredBids_marksExpiredAndNotifiesBoth() {
+        pendingConnection.setExpiresAt(LocalDateTime.now().minusHours(1));
+
+        when(connectionRepository
+                .findByStatusInAndExpiresAtBeforeAndIsActiveTrue(anyList(), any()))
+                .thenReturn(List.of(pendingConnection));
+        when(connectionRepository.save(any(TutorStudentConnection.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        connectionService.deleteExpiredBids();
+
+        assertThat(pendingConnection.getStatus()).isEqualTo(ConnectionStatus.EXPIRED);
+        assertThat(pendingConnection.getIsActive()).isFalse();
+        verify(connectionRepository).save(pendingConnection);
+
+        // Both parties notified — 2 push calls per expired connection
+        verify(pushNotificationService, times(2))
+                .sendToUser(anyLong(), anyString(), anyString(), anyMap());
     }
 }
